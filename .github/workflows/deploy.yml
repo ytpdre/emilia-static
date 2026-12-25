@@ -1,0 +1,103 @@
+name: deploy static glb site
+
+on:
+  workflow_dispatch:
+    inputs:
+      src_repo:
+        description: 源仓库
+        default: ytpdre/usmap-dump
+      src_tag:
+        description: 源 Release tag
+        default: emilia-extra-static-62
+      pack_mb:
+        description: 每个分包原始体积上限(MB)
+        default: "120"
+      title:
+        description: 站点标题
+        default: StaticMesh Browser · 1104 网格
+      full_tag:
+        description: 本仓库完整包 Release tag
+        default: static62-full
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: deploy-static
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载源 Release 分卷
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/parts
+          gh release download "${{ inputs.src_tag }}" --repo "${{ inputs.src_repo }}" --dir work/parts --clobber
+          ls -l work/parts
+
+      - name: 拼接并解压
+        run: |
+          set -euo pipefail
+          cd work
+          cat $(ls parts/*.part* | sort) > full.tar.gz
+          ls -l full.tar.gz
+          tar -tzf full.tar.gz | head -3
+          mkdir -p extract
+          tar -xzf full.tar.gz -C extract
+          root=$(python3 -c "import os;hs=[os.path.dirname(os.path.join(r,f)) for r,_,fs in os.walk('extract') for f in fs if f.lower().endswith('.glb')];print(os.path.commonpath(hs) if hs else 'extract')")
+          echo "GLB_ROOT=$root" >> "$GITHUB_ENV"
+          echo "glb root: $root"
+          find "$root" -name '*.glb' | wc -l
+
+      - name: 构建分包站
+        run: |
+          set -euo pipefail
+          mkdir -p site
+          python3 tools/build_packs.py --src "$GLB_ROOT" --out site \
+            --pack-mb "${{ inputs.pack_mb }}" \
+            --title "${{ inputs.title }}" \
+            --release-url "https://github.com/${{ github.repository }}/releases/tag/${{ inputs.full_tag }}" \
+            --max-site-mb 900
+          sed "s/__TITLE__/${{ inputs.title }}/g" pages/viewer.html > site/index.html
+          touch site/.nojekyll
+          echo "--- site size ---"
+          du -sh site
+          find site -type f | wc -l
+          du -sm site | awk '{print "siteMB="$1; if ($1 > 950) {print "ERROR: site exceeds 950MB"; exit 1}}'
+
+      - name: 上传完整包到本仓库 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.full_tag }}"
+          if ! gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "${{ github.repository }}" \
+              --title "$tag" \
+              --notes "StaticMesh GLB 完整包（来源 ${{ inputs.src_repo }} ${{ inputs.src_tag }}），页面站点按分包从 Pages 同源加载并前端解包。"
+          fi
+          mkdir -p rel
+          cp work/full.tar.gz "rel/${{ inputs.src_tag }}.tar.gz"
+          (cd work && sha256sum full.tar.gz > sha256.txt) || true
+          cp work/sha256.txt rel/SHA256SUMS.txt
+          gh release upload "$tag" rel/* --repo "${{ github.repository }}" --clobber
+          gh release view "$tag" --repo "${{ github.repository }}" --json assets \
+            -q '.assets[] | "\(.name) \(.size)"'
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
