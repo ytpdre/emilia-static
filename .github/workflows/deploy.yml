@@ -81,6 +81,12 @@ jobs:
             --max-site-mb 900
           sed "s/__TITLE__/${{ inputs.title }}/g" pages/viewer.html > site/index.html
           cp pages/untar.js site/untar.js
+          mkdir -p site/vendor
+          curl -fsSL --retry 3 --max-time 150 "https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js" -o site/vendor/model-viewer.min.js \
+            || curl -fsSL --retry 3 --max-time 150 "https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js" -o site/vendor/model-viewer.min.js
+          curl -fsSL --retry 3 --max-time 150 "https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js" -o site/vendor/fflate.js \
+            || curl -fsSL --retry 3 --max-time 150 "https://unpkg.com/fflate@0.8.2/umd/index.js" -o site/vendor/fflate.js
+          test -s site/vendor/model-viewer.min.js && test -s site/vendor/fflate.js && ls -l site/vendor
           touch site/.nojekyll
           echo "--- site size ---"
           du -sh site
