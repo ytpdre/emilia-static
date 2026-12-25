@@ -56,8 +56,8 @@ jobs:
           mkdir -p extract
           tar -xzf full.tar.gz -C extract
           root=$(python3 -c "import os;hs=[os.path.dirname(os.path.join(r,f)) for r,_,fs in os.walk('extract') for f in fs if f.lower().endswith('.glb')];print(os.path.commonpath(hs) if hs else 'extract')")
-          echo "GLB_ROOT=$root" >> "$GITHUB_ENV"
-          echo "glb root: $root"
+          echo "GLB_ROOT=$PWD/$root" >> "$GITHUB_ENV"
+          echo "glb root: $PWD/$root"
           find "$root" -name '*.glb' | wc -l
 
       - name: 构建分包站
