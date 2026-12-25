@@ -82,6 +82,7 @@ jobs:
             --plain-tar-dir work/tars
           sed "s/__TITLE__/${{ inputs.title }}/g" pages/viewer.html > site/index.html
           cp pages/untar.js site/untar.js
+          cp pages/bridge.user.js site/emilia-bridge.user.js
           mkdir -p site/vendor
           curl -fsSL --retry 3 --max-time 150 "https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js" -o site/vendor/model-viewer.min.js \
             || curl -fsSL --retry 3 --max-time 150 "https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js" -o site/vendor/model-viewer.min.js
@@ -142,6 +143,16 @@ jobs:
           python3 tools/atomgit_upload.py --repo aztcd/motion \
             --tag "${{ inputs.atomgit_tag }}" \
             --dir rel --only SHA256SUMS-packs.txt
+          if compgen -G "work/tars/*.tar" > /dev/null; then
+            python3 tools/atomgit_upload.py --repo aztcd/motion \
+              --tag "${{ inputs.atomgit_tag }}" \
+              --dir work/tars
+            python3 tools/atomgit_upload.py --repo aztcd/motion \
+              --tag "${{ inputs.atomgit_tag }}" \
+              --dir rel --only SHA256SUMS-tars.txt
+          else
+            echo "warn: 无明文 tar，AtomGit 直取将不可用"
+          fi
 
       - name: 上传完整包到本仓库 Release
         env:

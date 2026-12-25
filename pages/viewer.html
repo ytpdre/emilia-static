@@ -54,6 +54,9 @@ model-viewer{width:100%;height:100%;background:transparent;--poster-color:transp
 #bar{position:absolute;left:0;right:0;bottom:0;padding:8px 16px;font-size:12px;color:#8b98a8;background:linear-gradient(transparent,#0b0e1399)}
 #bar a{color:#5aa2ff;text-decoration:none;margin-right:14px}
 #load{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#0b0e13cc;font-size:13px;color:#9fb0c3}
+#brg{position:absolute;right:16px;top:12px;font-size:11px;color:#8b98a8;text-align:right;line-height:1.6;text-shadow:0 1px 3px #000;z-index:5}
+#brg a{color:#5aa2ff;text-decoration:none;border-bottom:1px dashed #2f5f9e}
+#brg.on{color:#5ad28a}
 
 aside{transition:width .22s ease,flex-basis .22s ease,opacity .16s ease}
 body.side-hidden aside{width:0;flex:0 0 0;opacity:0;pointer-events:none;border-right:none}
@@ -79,6 +82,7 @@ body.side-hidden #toggle{left:10px}
 <main>
   <model-viewer id="mv" camera-controls auto-rotate shadow-intensity="0.6" exposure="1" alt="glb"></model-viewer>
   <div id="hud"></div>
+  <div id="brg"></div>
   <div id="bar"><span id="hint">选择左侧网格后，按需下载所在分包并本地解包</span></div>
   <div id="load">正在下载分包并解包…</div>
 </main>
@@ -142,14 +146,52 @@ function packName(p) {
   return i >= 0 ? s.slice(i + 1) : s;
 }
 
+/* ---------- 油猴加速桥：装了用户脚本即可跨域直连 AtomGit / GitHub ---------- */
+const bridgeEl = document.getElementById('brg');
+function bridge() {
+  try {
+    const b = window.__mlBridge || (typeof unsafeWindow !== 'undefined' ? unsafeWindow.__mlBridge : null);
+    if (b && typeof b.range === 'function') return b;
+  } catch (e) {}
+  return null;
+}
+function paintBridge() {
+  if (!bridgeEl) return;
+  const b = bridge();
+  if (b) {
+    bridgeEl.className = 'on';
+    bridgeEl.textContent = '跨域加速已启用 · ' + (b.engine || 'userscript');
+  } else {
+    bridgeEl.className = '';
+    bridgeEl.innerHTML = '<a href="emilia-bridge.user.js">安装跨域加速脚本</a><br>未安装时走代理链路';
+  }
+}
+
+async function fetchRangeVia(br, url, start, end, waitMs) {
+  const ab = await br.range(url, start, end, waitMs || 15000);
+  const src = new Uint8Array(ab);
+  const want = end - start + 1;
+  if (src.length < want) throw new Error('短响应 ' + src.length + '/' + want);
+  const out = new Uint8Array(want);
+  out.set(src.subarray(0, want));
+  return out;
+}
+
+function fetchSrc(c, start, end, waitMs) {
+  return c.via ? fetchRangeVia(c.via, c.url, start, end, waitMs) : fetchRange(c.url, start, end, waitMs);
+}
+
 /* ---------- Range 单文件直取：只下自己要的那一个 GLB ---------- */
 function srcLabel(u) { return u.replace('https://', '').replace(/\/$/, ''); }
 
 function tarSourceList(name) {
   const m = mirror();
   const ghUrl = GH_BASE + m.gh + '/releases/download/' + m.packTag + '/' + name;
+  const br = bridge();
   const out = [];
+  if (br && m.atomgitBase) out.push({ label: 'atomgit 直连', url: m.atomgitBase + name, via: br });
   for (const u of PREFERRED) out.push({ label: srcLabel(u), url: u + ghUrl });
+  if (br) out.push({ label: 'github 直连（脚本）', url: ghUrl, via: br });
   for (const u of PROXIES) out.push({ label: srcLabel(u), url: u + ghUrl });
   out.push({ label: 'github 直连', url: ghUrl });
   return out;
@@ -175,7 +217,7 @@ async function fetchSingle(p, it) {
   if (!p.tarName || it.off == null || !it.tarLen) throw new Error('无 Range 索引');
   const start = it.off, end = it.off + it.tarLen - 1;
   const list = tarSourceList(p.tarName);
-  const pick = c => fetchRange(c.url, start, end, 12000).then(b => {
+  const pick = c => fetchSrc(c, start, end, 12000).then(b => {
     if (!(b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54)) throw new Error('非 GLB');
     return { c, b };
   });
@@ -474,6 +516,8 @@ function render(filter) {
 }
 
 (async function init() {
+  paintBridge();
+  setTimeout(paintBridge, 900);
   const meta = await (await fetch('groups.json')).json();
   state.meta = meta;
   statEl.innerHTML = '<b>' + meta.count + '</b> 个网格 · <b>' + meta.packCount + '</b> 个分包 · 原始 <b>' + fmt(meta.totalBytes) + '</b>';
