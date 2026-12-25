@@ -1,10 +1,13 @@
-import { gunzipSync, untarSync } from 'fflate';
+import { createRequire } from 'node:module';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
+const require = createRequire(import.meta.url);
+const fflate = require('fflate');
+const untarPack = require('../pages/untar.js');
+
 const site = process.argv[2] || 'site';
-const cand = [join(site, 'groups.json'), 'groups.json', join(site, 'packs', 'groups.json')];
-const gp = cand.find(existsSync);
+const gp = [join(site, 'groups.json'), 'groups.json', join(site, 'packs', 'groups.json')].find(existsSync);
 if (!gp) { console.error('[fflate] no groups.json'); process.exit(1); }
 const g = JSON.parse(readFileSync(gp, 'utf8'));
 
@@ -13,15 +16,14 @@ const special = {};
 
 for (const p of g.packs) {
   const buf = new Uint8Array(readFileSync(join(site, p.file)));
-  const raw = gunzipSync(buf);
+  const raw = fflate.gunzipSync(buf);
 
-  // tar 头扫描：统计 typeflag，识别 PAX/GNU 扩展头
   let off = 0; const tf = {};
   while (off + 512 <= raw.length) {
     const h = raw.subarray(off, off + 512);
     let zero = true;
     for (let i = 0; i < 512; i++) { if (h[i] !== 0) { zero = false; break; } }
-    if (zero) break;
+    if (zero) { off += 512; continue; }
     const t = h[156] ? String.fromCharCode(h[156]) : '0';
     let sizeStr = '';
     for (let i = 124; i < 136 && h[i] !== 0; i++) sizeStr += String.fromCharCode(h[i]);
@@ -31,16 +33,16 @@ for (const p of g.packs) {
     off += 512 + Math.ceil(size / 512) * 512;
   }
 
-  const files = untarSync(raw);
-  const names = Object.keys(files);
+  const entries = untarPack(raw);
+  const names = Object.keys(entries);
   const glbs = names.filter(n => n.toLowerCase().endsWith('.glb'));
   let bad = 0;
   for (const n of glbs) {
-    const d = files[n];
+    const d = entries[n];
     if (!(d.length >= 4 && d[0] === 0x67 && d[1] === 0x6c && d[2] === 0x54 && d[3] === 0x46)) bad++;
   }
-  const set = new Set(names);
   const declared = p.items.map(i => i.path);
+  const set = new Set(names);
   const missing = declared.filter(d => !set.has(d)).length;
   const extraGlb = glbs.filter(n => !declared.includes(n)).length;
   const ok = glbs.length === p.count && bad === 0 && missing === 0 && extraGlb === 0;
@@ -48,7 +50,6 @@ for (const p of g.packs) {
   console.log(`[fflate] ${p.id} ok=${ok} entries=${names.length} declared=${declared.length} glb=${glbs.length} badMagic=${bad} missing=${missing} extraGlb=${extraGlb} typeflags=${JSON.stringify(tf)}`);
   if (!ok) fail++;
 }
-
 console.log(`[fflate] packs=${g.packs.length} entries=${totEntries} glb=${totGlb} declaredTotal=${totDecl} typeflagSum=${JSON.stringify(special)}`);
 if (fail) { console.error(`[fflate] FAIL packs=${fail}`); process.exit(1); }
 console.log('[fflate] ALL OK');
