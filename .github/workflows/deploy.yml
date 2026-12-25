@@ -76,6 +76,11 @@ jobs:
           find site -type f | wc -l
           du -sm site | awk '{print "siteMB="$1; if ($1 > 950) {print "ERROR: site exceeds 950MB"; exit 1}}'
 
+      - name: 自检分包（解包 + GLB 魔数）
+        run: |
+          set -euo pipefail
+          python3 tools/verify_packs.py site
+
       - name: 上传完整包到本仓库 Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
