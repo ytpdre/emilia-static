@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 
 
 def collect(src):
@@ -74,6 +75,7 @@ def main():
     ap.add_argument("--atomgit-repo", default="aztcd/motion")
     ap.add_argument("--atomgit-tag", default="")
     ap.add_argument("--max-site-mb", type=int, default=950)
+    ap.add_argument("--plain-tar-dir", default="")
     a = ap.parse_args()
 
     files = collect(a.src)
@@ -96,21 +98,39 @@ def main():
         subprocess.run(
             ["tar", "-czf", out_tar, "-C", a.src, "-T", lst], check=True
         )
+        tar_name = ""
+        offs = {}
+        if a.plain_tar_dir:
+            os.makedirs(a.plain_tar_dir, exist_ok=True)
+            plain = os.path.join(a.plain_tar_dir, pid + ".tar")
+            subprocess.run(
+                ["tar", "-cf", plain, "-C", a.src, "-T", lst], check=True
+            )
+            tar_name = pid + ".tar"
+            with tarfile.open(plain, "r:") as tf:
+                for m in tf:
+                    if m.isfile():
+                        offs[m.name] = (m.offset_data, m.size)
         os.remove(lst)
         raw = sum(s for _, chunk in pk for _, s in chunk)
+        items = []
+        for _, chunk in pk:
+            for rel, s in chunk:
+                it = {"path": rel, "title": os.path.basename(rel)[:-4], "bytes": s}
+                if rel in offs:
+                    it["off"] = offs[rel][0]
+                    it["tarLen"] = offs[rel][1]
+                items.append(it)
         meta_packs.append(
             {
                 "id": pid,
                 "file": "packs/%s.tar.gz" % pid,
+                "tarName": tar_name,
                 "bytes": raw,
                 "packedBytes": os.path.getsize(out_tar),
                 "count": len(names),
                 "groups": sorted({g for g, _ in pk}),
-                "items": [
-                    {"path": rel, "title": os.path.basename(rel)[:-4], "bytes": s}
-                    for _, chunk in pk
-                    for rel, s in chunk
-                ],
+                "items": items,
             }
         )
 
