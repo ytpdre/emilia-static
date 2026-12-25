@@ -104,10 +104,12 @@ const fmt = n => n > 1048576 ? (n/1048576).toFixed(1) + 'MB' : (n/1024).toFixed(
 function b64(s){ return decodeURIComponent(escape(atob(s))); }
 
 /* ---------- 多源下载：CDN 代理 → GitHub → AtomGit → 同源 ---------- */
+const PREFERRED = [
+  'https://gh.jsdelivr.fyi/',
+  'https://github.fxxk.dedyn.io/'
+];
 const PROXIES = [
-  'https://gh-proxy.com/',
-  'https://ghproxy.net/',
-  'https://gh-proxy.net/'
+  'https://gh-proxy.com/'
 ];
 const GH_BASE = 'https://github.com/';
 const FALLBACK = { gh: 'ytpdre/emilia-static', packTag: 'emilia-static-packs',
@@ -150,22 +152,23 @@ function timed(promise, ms, msg) {
 }
 
 /* 首个 64KB 在所有源之间竞速，谁快用谁 */
-async function firstChunk(c, size, signal, waitMs) {
+async function firstChunk(c, size, signal, waitMs, readMs) {
   const r = await timed(fetch(c.url, {
     headers: { Range: 'bytes=0-' + (size - 1) },
     cache: 'no-store', credentials: 'omit', signal: signal
   }), waitMs, '连接超时');
   if (r.status !== 206 && r.status !== 200) throw new Error('HTTP ' + r.status);
-  const b = new Uint8Array(await timed(r.arrayBuffer(), 25000, '读取超时'));
+  const b = new Uint8Array(await timed(r.arrayBuffer(), readMs || 25000, '读取超时'));
   if (!b.length) throw new Error('空响应');
   if (b[0] !== 0x1f || b[1] !== 0x8b) throw new Error('非 gzip 数据');
   return b;
 }
 
-function raceFirst(list, size) {
+function raceFirst(list, size, waitMs) {
+  waitMs = waitMs || 15000;
   const tasks = list.map(c => {
     const ctl = new AbortController();
-    const p = firstChunk(c, size, ctl.signal, 15000).then(b => ({ c, b }));
+    const p = firstChunk(c, size, ctl.signal, waitMs, waitMs + 10000).then(b => ({ c, b }));
     p.catch(() => {});
     return { c, ctl, p };
   });
@@ -225,19 +228,29 @@ async function fetchPack(p) {
   const total = p.packedBytes || 0;
   if (!total) throw new Error('groups.json 缺少分包大小');
 
-  const list = [{ label: 'pages 同源', url: p.file }];
-  for (const px of PROXIES) list.push({ label: px.replace('https://', '').replace(/\/$/, ''), url: px + ghUrl });
-  list.push({ label: 'github', url: ghUrl });
-  if (m.atomgitBase) list.push({ label: 'atomgit', url: m.atomgitBase + name });
+  const lab = u => u.replace('https://', '').replace(/\/$/, '');
+  const fast = PREFERRED.map(u => ({ label: lab(u), url: u + ghUrl }));
+  const other = [{ label: 'pages 同源', url: p.file }]
+    .concat(PROXIES.map(u => ({ label: lab(u), url: u + ghUrl })))
+    .concat([{ label: 'github', url: ghUrl }]);
+  if (m.atomgitBase) other.push({ label: 'atomgit', url: m.atomgitBase + name });
+  const list = fast.concat(other);
 
   loadEl.style.display = 'flex';
   grabGot = 0; grabTotal = total;
   loadEl.textContent = '测速选择最快源（共 ' + list.length + ' 个）…';
 
-  let win = null;
+  let win = null, e0 = null;
   try {
-    win = await raceFirst(list, 65536);
-  } catch (e0) {
+    win = await raceFirst(fast.concat([{ label: 'pages 同源', url: p.file }]), 65536, 9000);
+  } catch (eA) { e0 = eA; }
+  if (!win) {
+    loadEl.textContent = '首选源未命中，回退全部源 …';
+    try {
+      win = await raceFirst(list, 65536, 15000);
+    } catch (eB) { e0 = e0 || eB; }
+  }
+  if (!win) {
     loadEl.textContent = '竞速未命中，逐个重试源 …';
     for (const c of list) {
       try {
@@ -245,8 +258,8 @@ async function fetchPack(p) {
         break;
       } catch (e1) {}
     }
-    if (!win) throw new Error('所有源都无法连接：' + e0.message);
   }
+  if (!win) throw new Error('所有源都无法连接：' + (e0 ? e0.message : '超时'));
   const out = new Uint8Array(total);
   const firstLen = Math.min(win.b.length, total);
   out.set(win.b.subarray(0, firstLen), 0);
