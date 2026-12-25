@@ -129,10 +129,29 @@ function packName(p) {
 }
 
 async function grab(url, label) {
-  loadEl.textContent = '分包下载 ← ' + label;
+  loadEl.style.display = 'flex';
+  loadEl.textContent = '下载 ← ' + label + ' …';
   const r = await fetch(url, {cache: 'force-cache', credentials: 'omit'});
   if (!r.ok) throw new Error('HTTP ' + r.status);
-  const buf = new Uint8Array(await r.arrayBuffer());
+  const total = Number(r.headers.get('content-length')) || 0;
+  let buf;
+  if (r.body && r.body.getReader) {
+    const reader = r.body.getReader();
+    const chunks = [];
+    let got = 0;
+    for (;;) {
+      const s = await reader.read();
+      if (s.done) break;
+      chunks.push(s.value);
+      got += s.value.length;
+      loadEl.textContent = '下载 ← ' + label + '  ' + fmt(got) + (total ? ' / ' + fmt(total) + '（' + Math.floor(got * 100 / total) + '%）' : '');
+    }
+    buf = new Uint8Array(got);
+    let off = 0;
+    for (const c of chunks) { buf.set(c, off); off += c.length; }
+  } else {
+    buf = new Uint8Array(await r.arrayBuffer());
+  }
   if (!(buf.length > 64 && buf[0] === 0x1f && buf[1] === 0x8b)) throw new Error('非 gzip 数据');
   return buf;
 }
