@@ -1,0 +1,46 @@
+name: mirror plain tar to atomgit
+
+on:
+  workflow_dispatch:
+    inputs:
+      packs_tag:
+        description: 本仓库明文 tar 所在的 Release tag
+        default: emilia-static-packs
+      atomgit_tag:
+        description: AtomGit(aztcd/motion) 目标 Release tag
+        default: emilia-static
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载明文 tar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p tars
+          gh release download "${{ inputs.packs_tag }}" --repo "${{ github.repository }}" \
+            --pattern '*.tar' --dir tars --clobber
+          ls -l tars | head
+          du -sh tars
+
+      - name: 上传到 AtomGit（供油猴脚本 Range 直取）
+        env:
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ATOMGIT_TOKEN:-}" ]; then
+            echo "skip: ATOMGIT_TOKEN 未配置"
+            exit 1
+          fi
+          python3 tools/atomgit_upload.py --repo aztcd/motion \
+            --tag "${{ inputs.atomgit_tag }}" \
+            --name "${{ inputs.atomgit_tag }}" \
+            --notes "StaticMesh Browser 明文 tar 镜像（Range 单文件直取用）。" \
+            --dir tars
