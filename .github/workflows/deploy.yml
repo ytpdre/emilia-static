@@ -78,7 +78,8 @@ jobs:
             --pack-tag "${{ inputs.packs_tag }}" \
             --atomgit-repo "aztcd/motion" \
             --atomgit-tag "${{ inputs.atomgit_tag }}" \
-            --max-site-mb 900
+            --max-site-mb 900 \
+            --plain-tar-dir work/tars
           sed "s/__TITLE__/${{ inputs.title }}/g" pages/viewer.html > site/index.html
           cp pages/untar.js site/untar.js
           mkdir -p site/vendor
@@ -113,6 +114,13 @@ jobs:
           (cd site/packs && sha256sum *.tar.gz) > rel/SHA256SUMS-packs.txt
           gh release upload "$tag" site/packs/*.tar.gz rel/SHA256SUMS-packs.txt \
             --repo "${{ github.repository }}" --clobber
+          if compgen -G "work/tars/*.tar" > /dev/null; then
+            (cd work/tars && sha256sum *.tar) > rel/SHA256SUMS-tars.txt
+            gh release upload "$tag" work/tars/*.tar rel/SHA256SUMS-tars.txt \
+              --repo "${{ github.repository }}" --clobber
+          else
+            echo "warn: 无明文 tar，Range 直取将不可用"
+          fi
           gh release view "$tag" --repo "${{ github.repository }}" --json assets \
             -q '.assets[] | "\(.name) \(.size)"'
 
