@@ -174,18 +174,37 @@ async function fetchRange(url, start, end, waitMs) {
 async function fetchSingle(p, it) {
   if (!p.tarName || it.off == null || !it.tarLen) throw new Error('无 Range 索引');
   const start = it.off, end = it.off + it.tarLen - 1;
+  const list = tarSourceList(p.tarName);
+  const pick = c => fetchRange(c.url, start, end, 12000).then(b => {
+    if (!(b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54)) throw new Error('非 GLB');
+    return { c, b };
+  });
+  loadEl.style.display = 'flex';
+  loadEl.textContent = '直取 ' + it.title + '（' + fmt(it.tarLen) + '）…';
+  const head = list.slice(0, 2).map(c => { const q = pick(c); q.catch(() => {}); return q; });
+  try {
+    const r = await anyOf(head);
+    state.source = r.c.label;
+    return r.b;
+  } catch (e) { /* 竞速全失败，继续串行兜底 */ }
   let last = null;
-  for (const c of tarSourceList(p.tarName)) {
+  for (const c of list.slice(2)) {
     try {
-      loadEl.style.display = 'flex';
-      loadEl.textContent = '直取 ' + it.title + ' ← ' + c.label + '（' + fmt(it.tarLen) + '）…';
-      const b = await fetchRange(c.url, start, end, 20000);
-      if (!(b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54)) throw new Error('非 GLB');
-      state.source = c.label;
-      return b;
+      loadEl.textContent = '换源 ' + c.label + ' 取 ' + it.title + '…';
+      const r = await pick(c);
+      state.source = r.c.label;
+      return r.b;
     } catch (e) { last = e; }
   }
   throw (last || new Error('直取失败'));
+}
+
+function anyOf(ps) {
+  return new Promise((res, rej) => {
+    if (!ps.length) { rej(new Error('无可用源')); return; }
+    let n = ps.length;
+    ps.forEach(p => p.then(res, () => { if (--n === 0) rej(new Error('全部源失败')); }));
+  });
 }
 
 let grabGot = 0;
