@@ -52,7 +52,7 @@ jobs:
           cd work
           cat $(ls parts/*.part* | sort) > full.tar.gz
           ls -l full.tar.gz
-          tar -tzf full.tar.gz | head -3
+          tar -tzf full.tar.gz | awk 'NR<=3'
           mkdir -p extract
           tar -xzf full.tar.gz -C extract
           root=$(python3 -c "import os;hs=[os.path.dirname(os.path.join(r,f)) for r,_,fs in os.walk('extract') for f in fs if f.lower().endswith('.glb')];print(os.path.commonpath(hs) if hs else 'extract')")
