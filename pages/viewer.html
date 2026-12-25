@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#0e1116;color:#dfe6ef;display:flex;height:100vh;overflow:hidden}
+aside{width:330px;flex:0 0 330px;border-right:1px solid #1e2630;display:flex;flex-direction:column;background:#11161d}
+header{padding:14px 14px 10px;border-bottom:1px solid #1e2630}
+h1{margin:0 0 6px;font-size:15px;font-weight:600;letter-spacing:.3px}
+.stat{font-size:12px;color:#8b98a8}
+.stat b{color:#e6edf5;font-weight:600}
+#q{width:100%;margin-top:10px;padding:7px 9px;border-radius:6px;border:1px solid #263140;background:#0b0f14;color:#dfe6ef;font-size:13px}
+#q:focus{outline:none;border-color:#3b82f6}
+#list{flex:1;overflow:auto;padding:6px 0}
+.grp{padding:8px 14px 4px;font-size:11px;color:#6d7c8d;letter-spacing:.4px;text-transform:uppercase;position:sticky;top:0;background:#11161d;z-index:1}
+.it{padding:6px 14px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;font-size:13px;border-left:2px solid transparent}
+.it:hover{background:#161d26}
+.it.on{background:#16233a;border-left-color:#3b82f6}
+.it span.sz{color:#6d7c8d;font-size:11px;white-space:nowrap}
+main{flex:1;position:relative;background:radial-gradient(circle at 50% 35%,#1b2430,#0b0e13 70%)}
+model-viewer{width:100%;height:100%;background:transparent;--poster-color:transparent}
+#hud{position:absolute;left:16px;top:14px;font-size:12px;color:#8b98a8;line-height:1.7;pointer-events:none;text-shadow:0 1px 3px #000}
+#hud b{color:#e6edf5}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:8px 16px;font-size:12px;color:#8b98a8;background:linear-gradient(transparent,#0b0e1399)}
+#bar a{color:#5aa2ff;text-decoration:none;margin-right:14px}
+#load{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#0b0e13cc;font-size:13px;color:#9fb0c3}
+</style>
+</head>
+<body>
+<aside>
+  <header>
+    <h1>__TITLE__</h1>
+    <div class="stat" id="stat">加载清单…</div>
+    <input id="q" placeholder="搜索网格名 / 路径">
+  </header>
+  <div id="list"></div>
+</aside>
+<main>
+  <model-viewer id="mv" camera-controls auto-rotate shadow-intensity="0.6" exposure="1" alt="glb"></model-viewer>
+  <div id="hud"></div>
+  <div id="bar"><span id="hint">选择左侧网格后，按需下载所在分包并本地解包</span></div>
+  <div id="load">正在下载分包并解包…</div>
+</main>
+<script>
+const state = { meta: null, current: null, packs: new Map(), order: [] };
+const listEl = document.getElementById('list');
+const statEl = document.getElementById('stat');
+const hud = document.getElementById('hud');
+const loadEl = document.getElementById('load');
+const mv = document.getElementById('mv');
+const fmt = n => n > 1048576 ? (n/1048576).toFixed(1) + 'MB' : (n/1024).toFixed(1) + 'KB';
+
+function b64(s){ return decodeURIComponent(escape(atob(s))); }
+
+async function loadPack(p){
+  if (state.packs.has(p.id)) {
+    const e = state.packs.get(p.id);
+    state.packs.delete(p.id); state.packs.set(p.id, e);
+    return e;
+  }
+  loadEl.style.display = 'flex';
+  loadEl.textContent = '下载分包 ' + p.id + '（' + fmt(p.packedBytes) + '）并解包…';
+  const r = await fetch(p.file);
+  if (!r.ok) throw new Error('分包下载失败 ' + r.status);
+  const buf = new Uint8Array(await r.arrayBuffer());
+  const raw = fflate.gunzipSync(buf);
+  const entries = fflate.untarSync(raw);
+  const urls = new Map();
+  for (const name in entries) {
+    const d = entries[name];
+    if (d && d.length > 8 && d[0] === 0x67 && d[1] === 0x6c && d[2] === 0x54) {
+      urls.set(name, URL.createObjectURL(new Blob([d], {type: 'model/gltf-binary'})));
+    }
+  }
+  const e = { urls };
+  state.packs.set(p.id, e);
+  while (state.packs.size > 2) {
+    const k = state.packs.keys().next().value;
+    const old = state.packs.get(k);
+    for (const u of old.urls.values()) URL.revokeObjectURL(u);
+    state.packs.delete(k);
+  }
+  loadEl.style.display = 'none';
+  return e;
+}
+
+async function pick(p, it) {
+  state.current = it.path;
+  document.querySelectorAll('.it.on').forEach(x => x.classList.remove('on'));
+  const node = document.querySelector('.it[data-p="' + CSS.escape(it.path) + '"]');
+  if (node) node.classList.add('on');
+  try {
+    const e = await loadPack(p);
+    const u = e.urls.get(it.path);
+    if (!u) throw new Error('包内未找到该网格');
+    mv.src = u;
+    hud.innerHTML = '<b>' + it.title + '</b><br>' + it.path + '<br>' + fmt(it.bytes) + ' · 分包 ' + p.id;
+  } catch (err) {
+    hud.textContent = '加载失败：' + err.message;
+    loadEl.style.display = 'none';
+  }
+}
+
+function render(filter) {
+  const f = (filter || '').trim().toLowerCase();
+  listEl.innerHTML = '';
+  let shown = 0;
+  for (const p of state.meta.packs) {
+    const hits = p.items.filter(it => !f || it.path.toLowerCase().includes(f) || it.title.toLowerCase().includes(f));
+    if (!hits.length) continue;
+    const g = document.createElement('div');
+    g.className = 'grp';
+    g.textContent = p.id.toUpperCase() + ' · ' + hits.length + ' 个 · ' + fmt(p.packedBytes);
+    listEl.appendChild(g);
+    for (const it of hits) {
+      const d = document.createElement('div');
+      d.className = 'it';
+      d.dataset.p = it.path;
+      if (it.path === state.current) d.classList.add('on');
+      d.innerHTML = '<span>' + it.title + '</span><span class="sz">' + fmt(it.bytes) + '</span>';
+      d.onclick = () => pick(p, it);
+      listEl.appendChild(d);
+      shown++;
+    }
+  }
+  if (!shown) listEl.innerHTML = '<div class="grp">无匹配结果</div>';
+}
+
+(async function init() {
+  const meta = await (await fetch('groups.json')).json();
+  state.meta = meta;
+  statEl.innerHTML = '<b>' + meta.count + '</b> 个网格 · <b>' + meta.packCount + '</b> 个分包 · 原始 <b>' + fmt(meta.totalBytes) + '</b>';
+  document.getElementById('bar').insertAdjacentHTML('afterbegin',
+    meta.releaseUrl ? '<a href="' + meta.releaseUrl + '" target="_blank" rel="noopener">Release 完整包下载</a>' : '');
+  render('');
+  document.getElementById('q').oninput = e => render(e.target.value);
+})();
+</script>
+</body>
+</html>
