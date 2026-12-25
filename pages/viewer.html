@@ -4,9 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__TITLE__</title>
-<script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
+<script type="module" src="./vendor/model-viewer.min.js"></script>
+<script src="./vendor/fflate.js"></script>
 <script src="untar.js"></script>
+<script>
+(function(){
+  window.__mvLoad = function(){
+    if (window.customElements && customElements.get('model-viewer')) return;
+    var s=document.createElement('script'); s.type='module';
+    s.src='https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js';
+    document.head.appendChild(s);
+  };
+  setTimeout(function(){ if(!(window.customElements&&customElements.get('model-viewer'))) window.__mvLoad(); }, 2500);
+})();
+</script>
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
@@ -182,15 +193,26 @@ async function loadPack(p){
   return e;
 }
 
+if (window.customElements && !window.__mvHooked) {
+  window.__mvHooked = true;
+  mv.addEventListener('load', function(){ loadEl.style.display = 'none'; });
+  mv.addEventListener('error', function(){ loadEl.style.display = 'flex'; loadEl.textContent = '模型渲染失败：浏览器可能不支持 WebGL 或 GLB 过大'; });
+}
+window.addEventListener('error', function(e){ if (loadEl.style.display === 'flex') { loadEl.textContent = '出错了：' + (e.message || '未知错误'); } });
+window.addEventListener('unhandledrejection', function(e){ loadEl.style.display = 'flex'; loadEl.textContent = '出错了：' + ((e.reason && e.reason.message) || e.reason || '未知错误'); });
+
 async function pick(p, it) {
   state.current = it.path;
   document.querySelectorAll('.it.on').forEach(x => x.classList.remove('on'));
-  const node = document.querySelector('.it[data-p="' + CSS.escape(it.path) + '"]');
+  let node = null;
+  for (const el of document.querySelectorAll('.it')) { if (el.dataset.p === it.path) { node = el; break; } }
   if (node) node.classList.add('on');
   try {
     const e = await loadPack(p);
     const u = e.urls.get(it.path);
     if (!u) throw new Error('包内未找到该网格');
+    loadEl.style.display = 'flex';
+    loadEl.textContent = '渲染 ' + it.title + '…' + (window.customElements && !customElements.get('model-viewer') ? '（3D 组件加载中）' : '');
     mv.src = u;
     hud.innerHTML = '<b>' + it.title + '</b><br>' + it.path + '<br>' + fmt(it.bytes) + ' · 分包 ' + p.id + ' · 源 ' + (state.source || 'pages');
   } catch (err) {
