@@ -70,6 +70,7 @@ jobs:
             --release-url "https://github.com/${{ github.repository }}/releases/tag/${{ inputs.full_tag }}" \
             --max-site-mb 900
           sed "s/__TITLE__/${{ inputs.title }}/g" pages/viewer.html > site/index.html
+          cp pages/untar.js site/untar.js
           touch site/.nojekyll
           echo "--- site size ---"
           du -sh site
@@ -80,13 +81,6 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/verify_packs.py site
-
-      - name: 前端解包自检（fflate 同款 gunzip+untar）
-        run: |
-          set -euo pipefail
-          node -v
-          npm i fflate@0.8.2 --no-audit --no-fund --silent
-          node tools/verify_fflate.mjs site
 
       - name: 上传完整包到本仓库 Release
         env:
