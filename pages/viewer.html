@@ -31,6 +31,17 @@ model-viewer{width:100%;height:100%;background:transparent;--poster-color:transp
 #bar{position:absolute;left:0;right:0;bottom:0;padding:8px 16px;font-size:12px;color:#8b98a8;background:linear-gradient(transparent,#0b0e1399)}
 #bar a{color:#5aa2ff;text-decoration:none;margin-right:14px}
 #load{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#0b0e13cc;font-size:13px;color:#9fb0c3}
+
+aside{transition:width .22s ease,flex-basis .22s ease,opacity .16s ease}
+body.side-hidden aside{width:0;flex:0 0 0;opacity:0;pointer-events:none;border-right:none}
+#toggle{position:fixed;left:338px;top:10px;z-index:30;width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid #263140;background:#151c25cc;color:#cfe0f5;cursor:pointer;font-size:14px;line-height:1;padding:0;backdrop-filter:blur(4px);transition:left .22s ease,background .15s}
+#toggle:hover{background:#1e2733;border-color:#3b82f6}
+body.side-hidden #toggle{left:10px}
+@media (max-width:760px){
+aside{position:absolute;left:0;top:0;height:100%;z-index:20;box-shadow:0 0 24px #000a}
+#toggle{left:288px}
+body.side-hidden #toggle{left:10px}
+}
 </style>
 </head>
 <body>
@@ -48,7 +59,29 @@ model-viewer{width:100%;height:100%;background:transparent;--poster-color:transp
   <div id="bar"><span id="hint">选择左侧网格后，按需下载所在分包并本地解包</span></div>
   <div id="load">正在下载分包并解包…</div>
 </main>
+<button id="toggle" type="button" title="收起侧栏" aria-label="收起或展开侧边栏" aria-controls="list">&#8249;</button>
 <script>
+(function(){
+  const tg = document.getElementById('toggle');
+  const KEY = 'es-side-hidden';
+  function setSide(hidden){
+    document.body.classList.toggle('side-hidden', hidden);
+    tg.innerHTML = hidden ? '&#9776;' : '&#8249;';
+    tg.title = hidden ? '展开侧栏' : '收起侧栏';
+    tg.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+    try { localStorage.setItem(KEY, hidden ? '1' : '0'); } catch (e) {}
+  }
+  tg.addEventListener('click', function(){
+    setSide(!document.body.classList.contains('side-hidden'));
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key === '[' || (e.key === 'b' && (e.ctrlKey || e.metaKey))) { setSide(!document.body.classList.contains('side-hidden')); }
+  });
+  let v = null;
+  try { v = localStorage.getItem(KEY); } catch (e) {}
+  const narrow = window.matchMedia('(max-width:760px)').matches;
+  setSide(v === null ? narrow : v === '1');
+})();
 const state = { meta: null, current: null, packs: new Map(), order: [] };
 const listEl = document.getElementById('list');
 const statEl = document.getElementById('stat');
