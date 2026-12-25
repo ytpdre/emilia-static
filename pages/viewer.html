@@ -6,6 +6,7 @@
 <title>__TITLE__</title>
 <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
+<script src="untar.js"></script>
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
@@ -70,7 +71,7 @@ async function loadPack(p){
   if (!r.ok) throw new Error('分包下载失败 ' + r.status);
   const buf = new Uint8Array(await r.arrayBuffer());
   const raw = fflate.gunzipSync(buf);
-  const entries = fflate.untarSync(raw);
+  const entries = untarPack(raw);
   const urls = new Map();
   for (const name in entries) {
     const d = entries[name];
