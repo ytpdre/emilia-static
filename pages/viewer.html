@@ -4,18 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__TITLE__</title>
-<script type="module" src="./vendor/model-viewer.min.js"></script>
-<script src="./vendor/fflate.js"></script>
 <script src="untar.js"></script>
 <script>
 (function(){
-  window.__mvLoad = function(){
-    if (window.customElements && customElements.get('model-viewer')) return;
-    var s=document.createElement('script'); s.type='module';
-    s.src='https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js';
-    document.head.appendChild(s);
-  };
-  setTimeout(function(){ if(!(window.customElements&&customElements.get('model-viewer'))) window.__mvLoad(); }, 2500);
+  var MV=['https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js','./vendor/model-viewer.min.js'];
+  var FF=['https://unpkg.com/fflate@0.8.2/umd/index.js','./vendor/fflate.js'];
+  function load(list,isModule){
+    return new Promise(function(resolve,reject){
+      var i=0;
+      (function next(){
+        if(i>=list.length){ reject(new Error('全部源失败')); return; }
+        var s=document.createElement('script');
+        if(isModule) s.type='module';
+        s.src=list[i++];
+        var done=false;
+        s.onload=function(){ if(!done){ done=true; resolve(s.src); } };
+        s.onerror=function(){ if(!done){ done=true; next(); } };
+        document.head.appendChild(s);
+      })();
+    });
+  }
+  window.__vendorSrc={mv:'',ff:''};
+  window.__ffReady=load(FF,false).then(function(u){ window.__vendorSrc.ff=u; return u; });
+  window.__mvLoad=function(){ return load(MV,true).then(function(u){ window.__vendorSrc.mv=u; return u; }); };
+  window.__mvReady=window.__mvLoad();
 })();
 </script>
 <style>
@@ -128,6 +140,52 @@ function packName(p) {
   const s = String(p.file || '');
   const i = s.lastIndexOf('/');
   return i >= 0 ? s.slice(i + 1) : s;
+}
+
+/* ---------- Range 单文件直取：只下自己要的那一个 GLB ---------- */
+function srcLabel(u) { return u.replace('https://', '').replace(/\/$/, ''); }
+
+function tarSourceList(name) {
+  const m = mirror();
+  const ghUrl = GH_BASE + m.gh + '/releases/download/' + m.packTag + '/' + name;
+  const out = [];
+  for (const u of PREFERRED) out.push({ label: srcLabel(u), url: u + ghUrl });
+  for (const u of PROXIES) out.push({ label: srcLabel(u), url: u + ghUrl });
+  out.push({ label: 'github 直连', url: ghUrl });
+  return out;
+}
+
+async function fetchRange(url, start, end, waitMs) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), waitMs || 20000);
+  try {
+    const r = await fetch(url, {
+      headers: { Range: 'bytes=' + start + '-' + end },
+      cache: 'no-store', credentials: 'omit', signal: ctl.signal
+    });
+    if (r.status !== 206 && r.status !== 200) throw new Error('HTTP ' + r.status);
+    const b = new Uint8Array(await r.arrayBuffer());
+    const want = end - start + 1;
+    if (b.length < want) throw new Error('短响应 ' + b.length + '/' + want);
+    return b.slice(0, want);
+  } finally { clearTimeout(t); }
+}
+
+async function fetchSingle(p, it) {
+  if (!p.tarName || it.off == null || !it.tarLen) throw new Error('无 Range 索引');
+  const start = it.off, end = it.off + it.tarLen - 1;
+  let last = null;
+  for (const c of tarSourceList(p.tarName)) {
+    try {
+      loadEl.style.display = 'flex';
+      loadEl.textContent = '直取 ' + it.title + ' ← ' + c.label + '（' + fmt(it.tarLen) + '）…';
+      const b = await fetchRange(c.url, start, end, 20000);
+      if (!(b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54)) throw new Error('非 GLB');
+      state.source = c.label;
+      return b;
+    } catch (e) { last = e; }
+  }
+  throw (last || new Error('直取失败'));
 }
 
 let grabGot = 0;
@@ -292,6 +350,7 @@ async function loadPack(p){
   }
   loadEl.style.display = 'flex';
   loadEl.textContent = '下载分包 ' + p.id + '（' + fmt(p.packedBytes) + '）…';
+  await window.__ffReady;
   const buf = await fetchPack(p);
   loadEl.textContent = '解包 ' + p.id + '（' + fmt(p.packedBytes) + '）…';
   const raw = fflate.gunzipSync(buf);
@@ -330,11 +389,38 @@ async function pick(p, it) {
   for (const el of document.querySelectorAll('.it')) { if (el.dataset.p === it.path) { node = el; break; } }
   if (node) node.classList.add('on');
   try {
-    const e = await loadPack(p);
-    const u = e.urls.get(it.path);
-    if (!u) throw new Error('包内未找到该网格');
+    let u = null;
+    const cached = state.packs.get(p.id);
+    if (cached && cached.urls.has(it.path)) {
+      state.packs.delete(p.id); state.packs.set(p.id, cached);
+      u = cached.urls.get(it.path);
+    }
+    if (!u) {
+      try {
+        const b = await fetchSingle(p, it);
+        u = URL.createObjectURL(new Blob([b], { type: 'model/gltf-binary' }));
+        let e2 = state.packs.get(p.id);
+        if (!e2) { e2 = { urls: new Map() }; state.packs.set(p.id, e2); }
+        e2.urls.set(it.path, u);
+        while (state.packs.size > 2) {
+          const k = state.packs.keys().next().value;
+          if (k === p.id) break;
+          const old = state.packs.get(k);
+          for (const x of old.urls.values()) URL.revokeObjectURL(x);
+          state.packs.delete(k);
+        }
+        loadEl.style.display = 'none';
+      } catch (e1) {
+        const pack = await loadPack(p);
+        u = pack.urls.get(it.path);
+        if (!u) throw new Error('包内未找到该网格');
+      }
+    }
     loadEl.style.display = 'flex';
     loadEl.textContent = '渲染 ' + it.title + '…' + (window.customElements && !customElements.get('model-viewer') ? '（3D 组件加载中）' : '');
+    if (!(window.customElements && customElements.get('model-viewer')) && window.__mvReady) {
+      await Promise.race([window.__mvReady.catch(function(){}), new Promise(function(r){ setTimeout(r, 8000); })]);
+    }
     mv.src = u;
     hud.innerHTML = '<b>' + it.title + '</b><br>' + it.path + '<br>' + fmt(it.bytes) + ' · 分包 ' + p.id + ' · 源 ' + (state.source || 'pages');
   } catch (err) {
