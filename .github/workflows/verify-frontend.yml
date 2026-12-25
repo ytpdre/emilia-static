@@ -1,0 +1,33 @@
+name: verify-frontend
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: 取线上清单与全部分包
+        run: |
+          set -euo pipefail
+          base=https://ytpdre.github.io/emilia-static
+          mkdir -p site/packs
+          curl -fsSL --retry 5 --retry-delay 3 -o site/groups.json "$base/groups.json"
+          python3 - <<'PY'
+          import json, os, subprocess
+          base = 'https://ytpdre.github.io/emilia-static/'
+          g = json.load(open('site/groups.json'))
+          for p in g['packs']:
+              out = os.path.join('site', p['file'])
+              subprocess.check_call(['curl','-fsSL','--retry','5','--retry-delay','3','-o',out,base+p['file']])
+              print('got', p['file'], os.path.getsize(out), 'expect packed', p['packedBytes'])
+          PY
+      - name: 安装 fflate
+        run: npm i fflate@0.8.2 --no-audit --no-fund
+      - name: 前端解包自检（同款 gunzip + untarPack）
+        run: node tools/verify_fflate.mjs site
