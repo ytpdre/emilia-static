@@ -92,6 +92,65 @@ const fmt = n => n > 1048576 ? (n/1048576).toFixed(1) + 'MB' : (n/1024).toFixed(
 
 function b64(s){ return decodeURIComponent(escape(atob(s))); }
 
+/* ---------- 多源下载：CDN 代理 → GitHub → AtomGit → 同源 ---------- */
+const PROXIES = [
+  'https://gh-proxy.com/',
+  'https://ghproxy.net/',
+  'https://gh-proxy.net/'
+];
+const GH_BASE = 'https://github.com/';
+const FALLBACK = { gh: 'ytpdre/emilia-static', packTag: 'emilia-static-packs',
+                   atomgitBase: 'https://atomgit.com/aztcd/motion/releases/download/emilia-static/' };
+
+function mirror() {
+  const m = (state.meta && state.meta.mirror) || {};
+  return {
+    gh: m.gh || FALLBACK.gh,
+    packTag: m.packTag || FALLBACK.packTag,
+    atomgitBase: m.atomgitBase || FALLBACK.atomgitBase
+  };
+}
+
+function packName(p) {
+  const s = String(p.file || '');
+  const i = s.lastIndexOf('/');
+  return i >= 0 ? s.slice(i + 1) : s;
+}
+
+async function grab(url, label) {
+  loadEl.textContent = '分包下载 ← ' + label;
+  const r = await fetch(url, {cache: 'force-cache', credentials: 'omit'});
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const buf = new Uint8Array(await r.arrayBuffer());
+  if (!(buf.length > 64 && buf[0] === 0x1f && buf[1] === 0x8b)) throw new Error('非 gzip 数据');
+  return buf;
+}
+
+async function fetchPack(p) {
+  const m = mirror();
+  const name = packName(p);
+  const ghUrl = GH_BASE + m.gh + '/releases/download/' + m.packTag + '/' + name;
+  const list = PROXIES.map(px => ({
+    label: px.replace('https://', '').replace(/\/$/, ''),
+    url: px + ghUrl
+  }));
+  list.push({label: 'github', url: ghUrl});
+  if (m.atomgitBase) list.push({label: 'atomgit', url: m.atomgitBase + name});
+  list.push({label: 'pages', url: p.file});
+
+  const errs = [];
+  for (const c of list) {
+    try {
+      const buf = await grab(c.url, c.label);
+      state.source = c.label;
+      return buf;
+    } catch (e) {
+      errs.push(c.label + '(' + e.message + ')');
+    }
+  }
+  throw new Error('所有源均失败：' + errs.join(' / '));
+}
+
 async function loadPack(p){
   if (state.packs.has(p.id)) {
     const e = state.packs.get(p.id);
@@ -99,10 +158,9 @@ async function loadPack(p){
     return e;
   }
   loadEl.style.display = 'flex';
-  loadEl.textContent = '下载分包 ' + p.id + '（' + fmt(p.packedBytes) + '）并解包…';
-  const r = await fetch(p.file);
-  if (!r.ok) throw new Error('分包下载失败 ' + r.status);
-  const buf = new Uint8Array(await r.arrayBuffer());
+  loadEl.textContent = '下载分包 ' + p.id + '（' + fmt(p.packedBytes) + '）…';
+  const buf = await fetchPack(p);
+  loadEl.textContent = '解包 ' + p.id + '（' + fmt(p.packedBytes) + '）…';
   const raw = fflate.gunzipSync(buf);
   const entries = untarPack(raw);
   const urls = new Map();
@@ -134,7 +192,7 @@ async function pick(p, it) {
     const u = e.urls.get(it.path);
     if (!u) throw new Error('包内未找到该网格');
     mv.src = u;
-    hud.innerHTML = '<b>' + it.title + '</b><br>' + it.path + '<br>' + fmt(it.bytes) + ' · 分包 ' + p.id;
+    hud.innerHTML = '<b>' + it.title + '</b><br>' + it.path + '<br>' + fmt(it.bytes) + ' · 分包 ' + p.id + ' · 源 ' + (state.source || 'pages');
   } catch (err) {
     hud.textContent = '加载失败：' + err.message;
     loadEl.style.display = 'none';
@@ -170,8 +228,18 @@ function render(filter) {
   const meta = await (await fetch('groups.json')).json();
   state.meta = meta;
   statEl.innerHTML = '<b>' + meta.count + '</b> 个网格 · <b>' + meta.packCount + '</b> 个分包 · 原始 <b>' + fmt(meta.totalBytes) + '</b>';
-  document.getElementById('bar').insertAdjacentHTML('afterbegin',
-    meta.releaseUrl ? '<a href="' + meta.releaseUrl + '" target="_blank" rel="noopener">Release 完整包下载</a>' : '');
+  document.getElementById('bar').insertAdjacentHTML('afterbegin', (function () {
+    const m = mirror();
+    const out = [];
+    const full = GH_BASE + m.gh + '/releases/tag/' + (state.meta.fullTag || 'static62-full');
+    out.push('<a href="' + PROXIES[0] + full + '" target="_blank" rel="noopener">完整包（CDN 加速）</a>');
+    if (m.atomgitBase) {
+      const at = m.atomgitBase.replace(/releases\/download\/[^/]+\/$/, 'releases/tag/' + (m.atomgitTag || 'emilia-static'));
+      out.push('<a href="' + at + '" target="_blank" rel="noopener">AtomGit 镜像</a>');
+    }
+    out.push('<a href="' + full + '" target="_blank" rel="noopener">GitHub</a>');
+    return out.join('');
+  })());
   render('');
   document.getElementById('q').oninput = e => render(e.target.value);
 })();

@@ -69,6 +69,10 @@ def main():
     ap.add_argument("--pack-mb", type=int, default=120)
     ap.add_argument("--title", default="StaticMesh Browser")
     ap.add_argument("--release-url", default="")
+    ap.add_argument("--mirror-repo", default="ytpdre/emilia-static")
+    ap.add_argument("--pack-tag", default="")
+    ap.add_argument("--atomgit-repo", default="aztcd/motion")
+    ap.add_argument("--atomgit-tag", default="")
     ap.add_argument("--max-site-mb", type=int, default=950)
     a = ap.parse_args()
 
@@ -117,6 +121,19 @@ def main():
         "totalBytes": total_bytes,
         "packCount": len(meta_packs),
         "releaseUrl": a.release_url,
+        "fullTag": a.release_url.rsplit("/", 1)[-1] if a.release_url else "",
+        "mirror": {
+            "gh": a.mirror_repo,
+            "packTag": a.pack_tag,
+            "atomgitRepo": a.atomgit_repo,
+            "atomgitTag": a.atomgit_tag,
+            "atomgitBase": (
+                "https://atomgit.com/%s/releases/download/%s/"
+                % (a.atomgit_repo, a.atomgit_tag)
+                if a.atomgit_tag
+                else ""
+            ),
+        },
         "packs": meta_packs,
     }
     with open(os.path.join(a.out, "groups.json"), "w", encoding="utf-8") as fh:

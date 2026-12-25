@@ -18,6 +18,12 @@ on:
       full_tag:
         description: 本仓库完整包 Release tag
         default: static62-full
+      packs_tag:
+        description: 本仓库分包 Release tag（CDN 回源用）
+        default: emilia-static-packs
+      atomgit_tag:
+        description: AtomGit(aztcd/motion) 镜像 Release tag
+        default: emilia-static
 
 permissions:
   contents: write
@@ -68,6 +74,10 @@ jobs:
             --pack-mb "${{ inputs.pack_mb }}" \
             --title "${{ inputs.title }}" \
             --release-url "https://github.com/${{ github.repository }}/releases/tag/${{ inputs.full_tag }}" \
+            --mirror-repo "${{ github.repository }}" \
+            --pack-tag "${{ inputs.packs_tag }}" \
+            --atomgit-repo "aztcd/motion" \
+            --atomgit-tag "${{ inputs.atomgit_tag }}" \
             --max-site-mb 900
           sed "s/__TITLE__/${{ inputs.title }}/g" pages/viewer.html > site/index.html
           cp pages/untar.js site/untar.js
@@ -81,6 +91,43 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/verify_packs.py site
+
+      - name: 上传分包到本仓库 Release（前端 CDN 回源）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.packs_tag }}"
+          if ! gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "${{ github.repository }}" \
+              --title "$tag" \
+              --notes "GLB 分包（tar.gz），供 emilia-static 前端经 gh-proxy 类 CDN 按需拉取。"
+          fi
+          mkdir -p rel
+          (cd site/packs && sha256sum *.tar.gz) > rel/SHA256SUMS-packs.txt
+          gh release upload "$tag" site/packs/*.tar.gz rel/SHA256SUMS-packs.txt \
+            --repo "${{ github.repository }}" --clobber
+          gh release view "$tag" --repo "${{ github.repository }}" --json assets \
+            -q '.assets[] | "\(.name) \(.size)"'
+
+      - name: 上传分包到 AtomGit Release（镜像直链）
+        continue-on-error: true
+        env:
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ATOMGIT_TOKEN:-}" ]; then
+            echo "skip: ATOMGIT_TOKEN 未配置"
+            exit 0
+          fi
+          python3 tools/atomgit_upload.py --repo aztcd/motion \
+            --tag "${{ inputs.atomgit_tag }}" \
+            --name "${{ inputs.atomgit_tag }}" \
+            --notes "StaticMesh Browser GLB 分包镜像，与 GitHub ytpdre/emilia-static 同步。" \
+            --dir site/packs
+          python3 tools/atomgit_upload.py --repo aztcd/motion \
+            --tag "${{ inputs.atomgit_tag }}" \
+            --dir rel --only SHA256SUMS-packs.txt
 
       - name: 上传完整包到本仓库 Release
         env:
