@@ -184,28 +184,35 @@ function raceFirst(list, size) {
   });
 }
 
-/* 从 off 起分段续传，返回新的 off */
+/* 从 off 起分段续传，块大小自适应，返回新的 off */
 async function grabRest(url, label, total, out, off) {
-  const CHUNK = 4 * 1024 * 1024;
+  const MINC = 65536, MAXC = 4 * 1024 * 1024;
+  let chunk = 1024 * 1024;
   startBeat(label);
   try {
     while (off < total) {
-      const end = Math.min(total, off + CHUNK) - 1;
-      const r = await timed(fetch(url, {
-        headers: { Range: 'bytes=' + off + '-' + end },
-        cache: 'no-store', credentials: 'omit'
-      }), 30000, '连接超时');
-      if (r.status === 200) {
-        const all = new Uint8Array(await timed(r.arrayBuffer(), 120000, '读取超时'));
-        const n = Math.min(all.length, total);
-        out.set(all.subarray(0, n), 0);
-        off = n; grabGot = off; break;
+      const end = Math.min(total, off + chunk) - 1;
+      try {
+        const r = await timed(fetch(url, {
+          headers: { Range: 'bytes=' + off + '-' + end },
+          cache: 'no-store', credentials: 'omit'
+        }), 20000, '连接超时');
+        if (r.status === 200) {
+          const all = new Uint8Array(await timed(r.arrayBuffer(), 180000, '读取超时'));
+          const n = Math.min(all.length, total);
+          out.set(all.subarray(0, n), 0);
+          off = n; grabGot = off; break;
+        }
+        if (r.status !== 206) throw new Error('HTTP ' + r.status);
+        const b = new Uint8Array(await timed(r.arrayBuffer(), 45000, '读取超时'));
+        if (!b.length) throw new Error('空响应');
+        out.set(b.subarray(0, Math.min(b.length, total - off)), off);
+        off += b.length; grabGot = off;
+        if (b.length === chunk && chunk < MAXC) chunk = Math.min(MAXC, chunk * 2);
+      } catch (e) {
+        if (chunk > MINC) { chunk = Math.max(MINC, chunk >> 1); loadEl.textContent = '降速重试 ← ' + label + '  块 ' + (chunk / 1024) + 'KB'; continue; }
+        throw e;
       }
-      if (r.status !== 206) throw new Error('HTTP ' + r.status);
-      const b = new Uint8Array(await timed(r.arrayBuffer(), 60000, '读取超时'));
-      if (!b.length) throw new Error('空响应');
-      out.set(b.subarray(0, Math.min(b.length, total - off)), off);
-      off += b.length; grabGot = off;
     }
   } finally { stopBeat(); }
   return off;
